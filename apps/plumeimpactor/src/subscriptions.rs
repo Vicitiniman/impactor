@@ -282,7 +282,7 @@ pub(crate) async fn run_installation(
     mut store: Option<&mut plume_store::AccountStore>,
     tx: &std::sync::mpsc::Sender<(String, i32)>,
 ) -> Result<(), String> {
-    use plume_core::{CertificateIdentity, developer::DeveloperSession};
+    use plume_core::CertificateIdentity;
     use plume_utils::{Signer, SignerInstallMode, SignerMode};
 
     let package_file: Bundle;
@@ -301,13 +301,12 @@ pub(crate) async fn run_installation(
 
             send("Ensuring account is valid...".to_string(), 20);
 
-            let session = DeveloperSession::new(
-                account.adsid().clone(),
-                account.xcode_gs_token().clone(),
-                crate::defaults::anisette_configuration().map_err(|e| e.to_string())?,
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+            let session = account
+                .developer_session(
+                    crate::defaults::anisette_configuration().map_err(|e| e.to_string())?,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
 
             let teams_response = session.qh_list_teams().await.map_err(|e| e.to_string())?;
 
@@ -565,15 +564,12 @@ pub(crate) async fn run_installation(
 
 #[allow(dead_code)]
 pub(crate) async fn export_certificate(account: plume_store::GsaAccount) -> Result<(), String> {
-    use plume_core::{CertificateIdentity, developer::DeveloperSession};
+    use plume_core::CertificateIdentity;
 
-    let session = DeveloperSession::new(
-        account.adsid().clone(),
-        account.xcode_gs_token().clone(),
-        crate::defaults::anisette_configuration().map_err(|e| e.to_string())?,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+    let session = account
+        .developer_session(crate::defaults::anisette_configuration().map_err(|e| e.to_string())?)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let teams_response = session.qh_list_teams().await.map_err(|e| e.to_string())?;
 
@@ -641,15 +637,10 @@ pub(crate) async fn export_certificate(account: plume_store::GsaAccount) -> Resu
 pub(crate) async fn fetch_teams(
     account: &plume_store::GsaAccount,
 ) -> Result<Vec<crate::screen::settings::Team>, String> {
-    use plume_core::developer::DeveloperSession;
-
-    let session = DeveloperSession::new(
-        account.adsid().clone(),
-        account.xcode_gs_token().clone(),
-        crate::defaults::anisette_configuration().map_err(|e| e.to_string())?,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+    let session = account
+        .developer_session(crate::defaults::anisette_configuration().map_err(|e| e.to_string())?)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let teams_response = session.qh_list_teams().await.map_err(|e| e.to_string())?;
 

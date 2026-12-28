@@ -169,13 +169,10 @@ impl RefreshDaemon {
             .get_account(&refresh_device.account)
             .ok_or_else(|| format!("Account {} not found", refresh_device.account))?;
 
-        let session = DeveloperSession::new(
-            account.adsid().clone(),
-            account.xcode_gs_token().clone(),
-            store.anisette_configuration(get_data_path()),
-        )
-        .await
-        .map_err(|e| format!("Failed to create session: {}", e))?;
+        let session = account
+            .developer_session(store.anisette_configuration(get_data_path()))
+            .await
+            .map_err(|e| format!("Failed to create session: {}", e))?;
 
         let teams_response = session
             .qh_list_teams()

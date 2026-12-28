@@ -53,8 +53,57 @@ fn server(responses: Vec<(&'static str, u16, &'static str)>) -> (String, JoinHan
 
 fn provisioned_state() -> AnisetteState {
     AnisetteState {
+        version: STATE_VERSION,
         keychain_identifier: [7; 16],
         adi_pb: Some(vec![1, 2, 3]),
+    }
+}
+
+#[test]
+fn compatibility_legacy_state_reprovisions_once_and_keeps_the_file_until_success() {
+    let path = std::env::temp_dir().join(format!("impactor-{}.plist", Uuid::new_v4()));
+    let original = provisioned_state();
+    let mut old = plist::to_value(&original).unwrap();
+    old.as_dictionary_mut().unwrap().remove("version").unwrap();
+    old.to_file_xml(&path).unwrap();
+    let replacement = AnisetteState::load(&path);
+    assert_ne!(
+        replacement.keychain_identifier,
+        original.keychain_identifier
+    );
+    assert!(!replacement.is_provisioned());
+    assert_eq!(replacement.version, STATE_VERSION);
+    assert_eq!(plist::Value::from_file(&path).unwrap(), old);
+
+    plist::to_file_xml(&path, &original).unwrap();
+    let restored = AnisetteState::load(&path);
+    assert_eq!(restored.keychain_identifier, original.keychain_identifier);
+    assert_eq!(restored.adi_pb, original.adi_pb);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn compatibility_apple_provisioning_uses_xcode_headers() {
+    let client = AnisetteClient {
+        client_info: serde_json::from_str(IDENTITY).unwrap(),
+        url: "http://localhost".into(),
+        serial: crate::DEFAULT_MACOS_SERIAL.into(),
+        use_server_identity: false,
+    };
+    let request = client
+        .build_apple_request(
+            &provisioned_state(),
+            Client::new().post("https://example.test/provision"),
+            &client.client_info.client_info,
+        )
+        .build()
+        .unwrap();
+    let headers = request.headers();
+    assert_eq!(headers["Accept"], "text/x-xml-plist");
+    assert_eq!(headers["Connection"], "close");
+    assert_eq!(headers["X-Apple-I-SRL-NO"], "C02000000000");
+    for (name, value) in crate::XCODE_HEADERS {
+        assert_eq!(headers[name], value);
     }
 }
 

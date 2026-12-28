@@ -133,14 +133,12 @@ pub async fn get_authenticated_account() -> Result<DeveloperSession> {
 
     log::info!("Restoring session for {}...", gsa_account.email());
 
-    let session = DeveloperSession::new(
-        gsa_account.adsid().clone(),
-        gsa_account.xcode_gs_token().clone(),
-        anisette_config,
-    )
-    .await?;
-
-    Ok(session)
+    gsa_account.developer_session(anisette_config).await.map_err(|e| match e {
+        plume_core::Error::SessionReplaced(email) => anyhow::anyhow!(
+            "Impactor renewed its Apple sign-in identity. Run 'plumesign account login --username {email}' to sign in again."
+        ),
+        other => other.into(),
+    })
 }
 
 async fn login(args: LoginArgs) -> Result<()> {

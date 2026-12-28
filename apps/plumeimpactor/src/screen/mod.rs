@@ -139,23 +139,38 @@ impl Impactor {
         crate::macos_app::set_main_window_visible(true);
         crate::macos_app::reset_activation_state();
 
-        (
-            Self {
-                current_screen: ImpactorScreen::Main(general::GeneralScreen::new()),
-                previous_screen: None,
-                installer_screen: None,
-                devices: Vec::new(),
-                selected_device: None,
-                tray: Some(tray),
-                main_window,
-                account_store: Some(store),
-                login_windows: std::collections::HashMap::new(),
-                pending_installation: false,
-                certificate_reset_queue: VecDeque::new(),
-                selected_locale,
-            },
-            open_task,
-        )
+        let needs_login = !start_in_tray && store.selected_account_needing_login().is_some();
+        let mut app = Self {
+            current_screen: ImpactorScreen::Main(general::GeneralScreen::new()),
+            previous_screen: None,
+            installer_screen: None,
+            devices: Vec::new(),
+            selected_device: None,
+            tray: Some(tray),
+            main_window,
+            account_store: Some(store),
+            login_windows: std::collections::HashMap::new(),
+            pending_installation: false,
+            certificate_reset_queue: VecDeque::new(),
+            selected_locale,
+        };
+        let task = if needs_login {
+            Task::batch([open_task, app.open_login()])
+        } else {
+            open_task
+        };
+        (app, task)
+    }
+
+    fn open_login(&mut self) -> Task<Message> {
+        let account = self
+            .account_store
+            .as_ref()
+            .and_then(AccountStore::selected_account_needing_login);
+        let (login, task) = login_window::LoginWindow::new(account.map(|a| a.email().as_str()));
+        let id = login.window_id().unwrap();
+        self.login_windows.insert(id, login);
+        task.map(move |msg| Message::LoginWindowMessage(id, msg))
     }
 
     fn init_account_store_sync() -> AccountStore {
@@ -497,12 +512,7 @@ impl Impactor {
             Message::SettingsScreen(msg) => {
                 if let ImpactorScreen::Settings(ref mut screen) = self.current_screen {
                     match msg {
-                        settings::Message::ShowLogin => {
-                            let (login_window, task) = login_window::LoginWindow::new();
-                            let id = login_window.window_id().unwrap();
-                            self.login_windows.insert(id, login_window);
-                            task.map(move |msg| Message::LoginWindowMessage(id, msg))
-                        }
+                        settings::Message::ShowLogin => self.open_login(),
                         settings::Message::SelectAccount(index) => {
                             if let Some(store) = &mut self.account_store {
                                 let mut emails: Vec<_> = store.accounts().keys().cloned().collect();
@@ -636,19 +646,14 @@ impl Impactor {
 
                             use plume_utils::SignerMode;
                             if matches!(screen.options.mode, SignerMode::Pem) {
-                                if self
-                                    .account_store
-                                    .as_ref()
-                                    .and_then(|s| s.selected_account())
-                                    .is_none()
+                                let store = self.account_store.as_ref();
+                                if store.and_then(AccountStore::selected_account).is_none()
+                                    || store
+                                        .and_then(AccountStore::selected_account_needing_login)
+                                        .is_some()
                                 {
                                     self.pending_installation = true;
-
-                                    let (login_window, task) = login_window::LoginWindow::new();
-                                    let id = login_window.window_id().unwrap();
-                                    self.login_windows.insert(id, login_window);
-                                    return task
-                                        .map(move |msg| Message::LoginWindowMessage(id, msg));
+                                    return self.open_login();
                                 }
                             }
 

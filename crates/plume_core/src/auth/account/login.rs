@@ -1,6 +1,5 @@
 use omnisette::AnisetteConfiguration;
 use plist::{Dictionary, Value};
-use reqwest::header::{HeaderMap, HeaderValue};
 use sha2::{Digest, Sha256};
 use srp::groups::G2048;
 
@@ -154,21 +153,7 @@ impl Account {
 
         let anisette = self.get_anisette().await;
 
-        let mut gsa_headers = HeaderMap::new();
-        gsa_headers.insert(
-            "Content-Type",
-            HeaderValue::from_str("text/x-xml-plist").unwrap(),
-        );
-        gsa_headers.insert("Accept", HeaderValue::from_str("*/*").unwrap());
-        gsa_headers.insert(
-            "User-Agent",
-            HeaderValue::from_str(&anisette.user_agent("akd/1.0 CFNetwork/978.0.7 Darwin/18.7.0"))
-                .unwrap(),
-        );
-        gsa_headers.insert(
-            "X-MMe-Client-Info",
-            HeaderValue::from_str(&anisette.get_header("x-mme-client-info")?).unwrap(),
-        );
+        let gsa_headers = anisette.gsa_headers()?;
 
         let header = RequestHeader {
             version: "1.0.1".to_string(),
@@ -200,24 +185,17 @@ impl Account {
         let res = parse_response(res).await?;
         check_error(&res)?;
 
-        let salt = res.get("s").unwrap().as_data().unwrap();
-        let b_pub = res.get("B").unwrap().as_data().unwrap();
-        let iters = res.get("i").unwrap().as_signed_integer().unwrap();
-        let c = res.get("c").unwrap().as_string().unwrap();
-
-        let hashed_password = Sha256::digest(password.as_bytes());
-
-        let mut password_buf = [0u8; 32];
-        pbkdf2::pbkdf2::<hmac::Hmac<Sha256>>(
-            &hashed_password,
-            salt,
-            iters as u32,
-            &mut password_buf,
-        )?;
+        let salt = res.get("s").and_then(Value::as_data).ok_or(Error::Parse)?;
+        let b_pub = res.get("B").and_then(Value::as_data).ok_or(Error::Parse)?;
+        let c = res
+            .get("c")
+            .and_then(Value::as_string)
+            .ok_or(Error::Parse)?;
+        let password_buf = derive_srp_password(&res, password, salt)?;
 
         let verifier = srp_client
             .process_reply(&a, username_for_spd.as_bytes(), &password_buf, salt, b_pub)
-            .unwrap();
+            .map_err(|_| Error::AuthSrpWithMessage(0, "Invalid server challenge".into()))?;
 
         let challenge_body = ChallengeRequestBody {
             m: plist::Value::Data(verifier.proof().to_vec()),
@@ -235,8 +213,6 @@ impl Account {
         let mut buffer = Vec::new();
         plist::to_writer_xml(&mut buffer, &challenge_packet)?;
 
-        gsa_headers.insert("Connection", HeaderValue::from_static("close"));
-
         let res = self
             .client
             .post(GSA_ENDPOINT)
@@ -248,12 +224,17 @@ impl Account {
         let res = parse_response(res).await?;
         check_error(&res)?;
 
-        let m2 = res.get("M2").unwrap().as_data().unwrap();
-        verifier.verify_server(m2).unwrap();
+        let m2 = res.get("M2").and_then(Value::as_data).ok_or(Error::Parse)?;
+        verifier
+            .verify_server(m2)
+            .map_err(|_| Error::AuthSrpWithMessage(0, "Invalid server proof".into()))?;
 
-        let spd_encrypted = res.get("spd").unwrap().as_data().unwrap();
+        let spd_encrypted = res
+            .get("spd")
+            .and_then(Value::as_data)
+            .ok_or(Error::Parse)?;
         let spd_decrypted = super::decrypt_cbc(&verifier, spd_encrypted);
-        let mut spd: Dictionary = plist::from_bytes(&spd_decrypted).unwrap();
+        let mut spd: Dictionary = plist::from_bytes(&spd_decrypted)?;
 
         if !spd.contains_key("appleId") {
             spd.insert(
@@ -264,7 +245,10 @@ impl Account {
 
         self.spd = Some(spd);
 
-        let status = res.get("Status").unwrap().as_dictionary().unwrap();
+        let status = res
+            .get("Status")
+            .and_then(Value::as_dictionary)
+            .ok_or(Error::Parse)?;
         if let Some(Value::String(auth_type)) = status.get("au") {
             return match auth_type.as_str() {
                 "trustedDeviceSecondaryAuth" => Ok(LoginState::NeedsDevice2FA),
@@ -298,5 +282,72 @@ impl Account {
             *locked = locked.refresh().await.unwrap();
         }
         locked.clone()
+    }
+}
+
+fn derive_srp_password(init: &Dictionary, password: &str, salt: &[u8]) -> Result<[u8; 32], Error> {
+    let protocol = init
+        .get("sp")
+        .and_then(Value::as_string)
+        .ok_or(Error::Parse)?;
+    let iterations = init
+        .get("i")
+        .and_then(Value::as_unsigned_integer)
+        .and_then(|i| u32::try_from(i).ok())
+        .filter(|&i| i > 0)
+        .ok_or(Error::Parse)?;
+    let digest = Sha256::digest(password.as_bytes());
+    let input = match protocol {
+        "s2k" => digest.to_vec(),
+        "s2k_fo" => hex::encode(digest).into_bytes(),
+        _ => {
+            return Err(Error::AuthSrpWithMessage(
+                0,
+                "Unsupported SRP protocol".into(),
+            ));
+        }
+    };
+    let mut result = [0u8; 32];
+    pbkdf2::pbkdf2::<hmac::Hmac<Sha256>>(&input, salt, iterations, &mut result)?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+
+    #[test]
+    fn compatibility_uses_the_protocol_selected_by_apple() {
+        let mut init = Dictionary::new();
+        init.insert("i".into(), 100.into());
+        for (protocol, expected) in [
+            (
+                "s2k",
+                "42ce76eb76e4ee5c2e93c7f648d4a7104f8889b54ef476763a4b587931f8f3d7",
+            ),
+            (
+                "s2k_fo",
+                "5699dd3e35d086beb87cb9fd4c4ec2d7a71698fd73afbb99566d03dafb8c7e2b",
+            ),
+        ] {
+            init.insert("sp".into(), protocol.into());
+            let result = derive_srp_password(&init, "test password", b"test salt").unwrap();
+            assert_eq!(hex::encode(result), expected);
+        }
+    }
+
+    #[test]
+    fn compatibility_rejects_invalid_or_unsupported_challenges() {
+        let mut init = Dictionary::new();
+        let derive = |init: &Dictionary| derive_srp_password(init, "pass", b"salt");
+        init.insert("i".into(), 1.into());
+        assert!(matches!(derive(&init), Err(Error::Parse)));
+        init.insert("sp".into(), "unsupported".into());
+        assert!(matches!(derive(&init), Err(Error::AuthSrpWithMessage(..))));
+        init.insert("sp".into(), "s2k".into());
+        for i in [-1_i64, 0, i64::from(u32::MAX) + 1] {
+            init.insert("i".into(), i.into());
+            assert!(matches!(derive(&init), Err(Error::Parse)));
+        }
     }
 }

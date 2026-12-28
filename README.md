@@ -1,5 +1,9 @@
 # Impactor
 
+## Updating to 2.7.3 on this fork
+
+This build includes the Apple sign-in changes from [Ympactor PR #44](https://github.com/DevYatsu/ympactor/pull/44) for error `-20970`. Impactor renews each remote mode’s old Anisette identity the first time that mode is used. Sign in again once per affected account when prompted. In the CLI, run `plumesign account login --username you@example.com`. The app keeps saved accounts, refresh schedules and settings. You can leave `state.plist` in place.
+
 ## Prepare a Windows release
 
 After the workflow is merged into the default branch, open **Actions > Windows release > Run workflow**, select the branch to build, and run it. Leave the tag blank to generate `windows-v<VERSION>-build.<RUN_NUMBER>`, or enter a unique tag starting with `windows-`.

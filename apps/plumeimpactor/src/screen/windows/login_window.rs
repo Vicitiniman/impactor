@@ -30,6 +30,7 @@ pub enum Message {
 pub struct LoginWindow {
     pub window_id: Option<window::Id>,
     email: String,
+    renewing_session: bool,
     password: String,
     two_factor_code: String,
     login_error: Option<String>,
@@ -42,7 +43,7 @@ pub struct LoginWindow {
 }
 
 impl LoginWindow {
-    pub fn new() -> (Self, Task<Message>) {
+    pub fn new(renew_email: Option<&str>) -> (Self, Task<Message>) {
         let (id, task) = window::open(window::Settings {
             size: iced::Size::new(400.0, 360.0),
             position: window::Position::Centered,
@@ -54,7 +55,8 @@ impl LoginWindow {
         (
             Self {
                 window_id: Some(id),
-                email: String::new(),
+                email: renew_email.unwrap_or_default().to_owned(),
+                renewing_session: renew_email.is_some(),
                 password: String::new(),
                 two_factor_code: String::new(),
                 login_error: None,
@@ -214,7 +216,12 @@ impl LoginWindow {
         }
 
         let mut content = column![
-            text(t!("login_only_set_to_fruit")).size(14),
+            text(if self.renewing_session {
+                t!("login_identity_renewed")
+            } else {
+                t!("login_only_set_to_fruit")
+            })
+            .size(14),
             text(t!("login_email")).size(14),
             email_input,
             text(t!("login_password")).size(14),

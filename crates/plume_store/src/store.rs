@@ -97,17 +97,25 @@ impl AccountStore {
         self.accounts.get(email)
     }
 
-    pub async fn accounts_add(&mut self, account: GsaAccount) -> Result<(), Error> {
+    fn insert_account(&mut self, mut account: GsaAccount) {
         let email = account.email().clone();
+        if let Some(previous) = self.accounts.get(&email)
+            && previous.adsid() == account.adsid()
+            && !previous.team_id().is_empty()
+        {
+            account.set_team_id(previous.team_id().clone());
+        }
         self.accounts.insert(email.clone(), account);
         self.selected_account = Some(email);
+    }
+
+    pub async fn accounts_add(&mut self, account: GsaAccount) -> Result<(), Error> {
+        self.insert_account(account);
         self.save().await
     }
 
     pub fn accounts_add_sync(&mut self, account: GsaAccount) -> Result<(), Error> {
-        let email = account.email().clone();
-        self.accounts.insert(email.clone(), account);
-        self.selected_account = Some(email);
+        self.insert_account(account);
         self.save_sync()
     }
 
@@ -151,6 +159,13 @@ impl AccountStore {
         } else {
             None
         }
+    }
+
+    pub fn selected_account_needing_login(&self) -> Option<&GsaAccount> {
+        let account = self.selected_account()?;
+        let directory = self.path.as_ref()?.parent()?;
+        let config = self.anisette_configuration(directory.to_owned());
+        account.needs_sign_in(&config).then_some(account)
     }
 
     pub fn locale(&self) -> Option<&str> {

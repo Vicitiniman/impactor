@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::time::SystemTime;
 
 use omnisette::{AnisetteConfiguration, AnisetteHeaders};
+use reqwest::header::{HeaderMap, HeaderValue};
 
 use crate::Error;
 
@@ -77,17 +78,16 @@ impl AnisetteData {
         }
 
         if app_info {
-            headers.insert(
-                "X-Apple-App-Info".to_owned(),
-                "com.apple.gs.xcode.auth".to_owned(),
-            );
-            headers.insert("X-Xcode-Version".to_owned(), "11.2 (11B41)".to_owned());
+            for (name, value) in omnisette::XCODE_HEADERS {
+                headers.insert(name.to_owned(), value.to_owned());
+            }
         }
 
         if cpd {
             headers.insert("bootstrap".to_owned(), "true".to_owned());
+            headers.insert("capp".to_owned(), "Xcode".to_owned());
             headers.insert("icscrec".to_owned(), "true".to_owned());
-            headers.insert("loc".to_owned(), "en_GB".to_owned());
+            headers.insert("loc".to_owned(), "en_US".to_owned());
             headers.insert("pbe".to_owned(), "false".to_owned());
             headers.insert("prkgen".to_owned(), "true".to_owned());
             headers.insert("svct".to_owned(), "iCloud".to_owned());
@@ -111,6 +111,35 @@ impl AnisetteData {
             .find(|(name, _)| name.eq_ignore_ascii_case(header))
             .map(|(_, value)| value)
             .ok_or(Error::DeveloperSessionRequestFailed)
+    }
+
+    /// GrandSlam uses the same HTTP identity for init, complete and apptokens.
+    pub(super) fn gsa_headers(&self) -> Result<HeaderMap, Error> {
+        let mut headers = HeaderMap::new();
+        headers.insert("Content-Type", HeaderValue::from_static("text/x-xml-plist"));
+        headers.insert("Accept", HeaderValue::from_static("text/x-xml-plist"));
+        headers.insert("Connection", HeaderValue::from_static("close"));
+        for (name, value) in omnisette::XCODE_HEADERS {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+        let user_agent = self.user_agent("akd/1.0 CFNetwork/978.0.7 Darwin/18.7.0");
+        let client_info = self.get_header("X-Mme-Client-Info")?;
+        let serial = self
+            .base_headers
+            .get("X-Apple-I-SRL-NO")
+            .map(String::as_str)
+            .unwrap_or(omnisette::DEFAULT_MACOS_SERIAL);
+        for (name, value) in [
+            ("User-Agent", user_agent.as_str()),
+            ("X-Mme-Client-Info", client_info.as_str()),
+            ("X-Apple-I-SRL-NO", serial),
+        ] {
+            headers.insert(
+                name,
+                HeaderValue::from_str(value).map_err(|_| Error::Parse)?,
+            );
+        }
+        Ok(headers)
     }
 
     pub fn user_agent(&self, default: &str) -> String {
