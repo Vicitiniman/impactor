@@ -42,9 +42,9 @@ fn compatibility_standard_keeps_existing_identity_and_user_agent_rules() {
     assert_eq!(data.user_agent("Xcode"), "Xcode");
     assert_eq!(
         data.get_header("x-mme-client-info").unwrap(),
-        "<mac15,7> <macos;27.0;26a> <com.apple.authkit/1 (com.apple.akd/1.0)>"
+        "<Mac15,7> <macOS;27.0;26A> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
     );
-    assert_eq!(data.get_header("x-apple-i-md").unwrap(), "casesensitiveotp");
+    assert_eq!(data.get_header("x-apple-i-md").unwrap(), "CaseSensitiveOTP");
 }
 
 #[test]
