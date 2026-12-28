@@ -1,7 +1,7 @@
 use super::*;
 use crate::AnisetteMode;
 
-const CLIENT_INFO: &str = "<Mac15,7> <macOS;27.0;26A> <ServerAuthKit/1>";
+const CLIENT_INFO: &str = "<Mac15,7> <Mac OS X;27.0;26A> <ServerAuthKit/1>";
 const USER_AGENT: &str = "akd/1.0 CFNetwork/3860.1.1 Darwin/26.0.0";
 
 fn data(mode: AnisetteMode) -> AnisetteData {
@@ -42,9 +42,29 @@ fn compatibility_standard_keeps_existing_identity_and_user_agent_rules() {
     assert_eq!(data.user_agent("Xcode"), "Xcode");
     assert_eq!(
         data.get_header("x-mme-client-info").unwrap(),
-        "<Mac15,7> <macOS;27.0;26A> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+        "<Mac15,7> <Mac OS X;27.0;26A> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
     );
     assert_eq!(data.get_header("x-apple-i-md").unwrap(), "CaseSensitiveOTP");
+}
+
+#[test]
+fn compatibility_standard_remote_keeps_the_replacement_agent_through_sign_in_and_2fa() {
+    let mut data = data(AnisetteMode::Standard);
+    let client_info =
+        "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+    let user_agent = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0";
+    data.base_headers
+        .insert("X-Mme-Client-Info".into(), client_info.into());
+    data.base_headers
+        .insert("User-Agent".into(), user_agent.into());
+
+    let login = data.gsa_headers().unwrap();
+    assert_eq!(login["X-Mme-Client-Info"], client_info);
+    assert_eq!(login["User-Agent"], user_agent);
+    let two_factor = data.generate_headers(false, true, true);
+    assert_eq!(two_factor["X-Mme-Client-Info"], client_info);
+    assert_eq!(data.user_agent("Xcode"), user_agent);
+    assert!(!data.to_plist(true, false, false).contains_key("User-Agent"));
 }
 
 #[test]

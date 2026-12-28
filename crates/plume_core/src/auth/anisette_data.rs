@@ -143,11 +143,10 @@ impl AnisetteData {
     }
 
     pub fn user_agent(&self, default: &str) -> String {
-        if self.config.mode().uses_server_identity() {
-            if let Some(value) = self.base_headers.get("User-Agent") {
-                return value.clone();
-            }
-        }
-        default.to_string()
+        // A remote fallback supplies its matching agent even in Standard mode.
+        self.base_headers
+            .get("User-Agent")
+            .cloned()
+            .unwrap_or_else(|| default.to_owned())
     }
 }

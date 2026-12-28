@@ -11,7 +11,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::adi_proxy::LOOKUP_CLIENT_INFO;
 use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose;
@@ -92,6 +91,30 @@ struct AnisetteClientInfo {
     user_agent: String,
 }
 
+// Keep the client description and HTTP agent paired, as in Ympactor f16a8b5.
+const CURRENT_MAC_CLIENT_INFO: &str =
+    "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+const CURRENT_MAC_USER_AGENT: &str = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0";
+
+impl AnisetteClientInfo {
+    fn needs_mac_fallback(&self) -> bool {
+        // The second angle-bracket group is the OS, after the device model.
+        let os = self.client_info.split('<').nth(2).unwrap_or_default();
+        let Some((name, version)) = os.split_once(';') else {
+            return false;
+        };
+        match name {
+            "macOS" => true, // GrandSlam returns HTTP 503 before the password check.
+            "Mac OS X" => version
+                .split(['.', ';', '>'])
+                .next()
+                .and_then(|major| major.parse::<u32>().ok())
+                .is_some_and(|major| major < 11), // Older profiles fail during 2FA.
+            _ => false,
+        }
+    }
+}
+
 // Version 1 provisions the identity with the Xcode headers also used during login.
 pub const STATE_VERSION: u32 = 1;
 
@@ -160,7 +183,7 @@ pub struct AnisetteClient {
     client_info: AnisetteClientInfo,
     serial: String,
     url: String,
-    use_server_identity: bool,
+    include_user_agent: bool,
 }
 
 #[derive(Serialize)]
@@ -234,7 +257,7 @@ impl AnisetteClient {
     ) -> Result<AnisetteClient, AnisetteError> {
         let path = format!("{}/v3/client_info", url);
         let http_client = make_reqwest()?;
-        let client_info = http_client
+        let mut client_info = http_client
             .get(path)
             .send()
             .await?
@@ -251,11 +274,20 @@ impl AnisetteClient {
                 }
             }
         }
+        let use_fallback = client_info.needs_mac_fallback();
+        if use_fallback {
+            client_info = AnisetteClientInfo {
+                client_info: CURRENT_MAC_CLIENT_INFO.to_owned(),
+                user_agent: CURRENT_MAC_USER_AGENT.to_owned(),
+            };
+        }
+
         Ok(AnisetteClient {
             client_info,
             serial: crate::DEFAULT_MACOS_SERIAL.to_owned(),
             url,
-            use_server_identity,
+            // Standard normally supplies its own agent, except for a replacement pair.
+            include_user_agent: use_server_identity || use_fallback,
         })
     }
 
@@ -263,12 +295,11 @@ impl AnisetteClient {
         &self,
         state: &AnisetteState,
         builder: RequestBuilder,
-        client_info: &str,
     ) -> RequestBuilder {
         let dt: DateTime<Utc> = Utc::now().round_subsecs(0);
 
         let mut builder = builder
-            .header("X-Mme-Client-Info", client_info)
+            .header("X-Mme-Client-Info", &self.client_info.client_info)
             .header("User-Agent", &self.client_info.user_agent)
             .header("Content-Type", "text/x-xml-plist")
             .header("Accept", "text/x-xml-plist")
@@ -348,7 +379,7 @@ impl AnisetteClient {
                 local_user_id: encode_hex(&state.md_lu()),
                 device_unique_identifier: state.device_id(),
                 user_agent: self
-                    .use_server_identity
+                    .include_user_agent
                     .then(|| self.client_info.user_agent.clone()),
             }),
         }
@@ -359,9 +390,8 @@ impl AnisetteClient {
         let http_client = make_reqwest()?;
         let resp = self
             .build_apple_request(
-                &state,
+                state,
                 http_client.get("https://gsa.apple.com/grandslam/GsService2/lookup"),
-                LOOKUP_CLIENT_INFO,
             )
             .send()
             .await?;
@@ -439,11 +469,7 @@ impl AnisetteClient {
                             request: Dictionary::new(),
                         };
                         let resp = self
-                            .build_apple_request(
-                                state,
-                                http_client.post(start_provisioning_url),
-                                &self.client_info.client_info,
-                            )
+                            .build_apple_request(state, http_client.post(start_provisioning_url))
                             .body(plist_to_string(&body_data)?)
                             .send()
                             .await?;
@@ -481,11 +507,7 @@ impl AnisetteClient {
                             request: Dictionary::from_iter([("cpim", cpim)].into_iter()),
                         };
                         let resp = self
-                            .build_apple_request(
-                                state,
-                                http_client.post(end_provisioning_url),
-                                &self.client_info.client_info,
-                            )
+                            .build_apple_request(state, http_client.post(end_provisioning_url))
                             .body(plist_to_string(&body_data)?)
                             .send()
                             .await?;

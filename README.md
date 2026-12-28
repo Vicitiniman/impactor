@@ -39,7 +39,9 @@ The CLI saves an explicitly selected mode after a successful login. Omitting the
 
 ### What this changes
 
-The optional mode always uses remote anisette, even when local libraries are present. It fetches both `client_info` and `user_agent` from the selected server's `/v3/client_info` endpoint and preserves their values and case through login, app-token requests, two-factor authentication, and developer requests. It keeps HTTP identity headers out of GrandSlam's `cpd` dictionary. Each server has its own provisioning cache beneath the Impactor data directory:
+The optional modes always use the selected remote provider. Impactor normally keeps the provider's client information and user agent together. If the provider reports a `macOS;` profile associated with HTTP 503 or a pre-11 `Mac OS X` profile associated with 2FA failures, Impactor substitutes the matching [Ympactor sign-in profile](https://github.com/DevYatsu/ympactor/commit/f16a8b5b598e0c7968ca41f505f116fea9fcbaff). This also applies when Standard falls back to a remote provider. The provider, saved account, and cache directory stay the same.
+
+Provisioning, login, app-token requests, two-factor verification and developer requests use the selected profile. HTTP identity headers stay out of GrandSlam's `cpd` dictionary. Each server has its own provisioning cache beneath the Impactor data directory:
 
 | Mode | Remote server | Cache directory |
 | --- | --- | --- |
@@ -51,9 +53,9 @@ The existing one-time recovery from anisette error `-45061` also creates a fresh
 
 ### Upstream evidence and limits
 
-iLoader initially addressed `-80045` in [v2.3.7](https://github.com/nab138/iloader/releases/tag/v2.3.7) by using Android client information in its `isideload` dependency. That workaround broke some SMS verification flows. Its subsequent [v2.3.8 fix](https://github.com/nab138/iloader/releases/tag/v2.3.8) switched server families and [fetched the matching client information from the server](https://github.com/nab138/isideload/commit/d424b1786664f1b9b6b98dd70d5826b161c12f45). [Error -45061 recovery](https://github.com/nab138/isideload/commit/8ca39b6203263e539408986e546c42e7c1cc3699) also resets the provisioning identity. [iLoader v2.4.0's server selection](https://github.com/nab138/iloader/commit/902597564315442f00ab299dcc758ee0e13b8fa8) favors Jkcoxson's Mac server and lists the other two Mac servers above. This option follows that later approach rather than hardcoding the earlier Android identity.
+iLoader initially addressed `-80045` in [v2.3.7](https://github.com/nab138/iloader/releases/tag/v2.3.7) by using Android client information in its `isideload` dependency. That workaround broke some SMS verification flows. Its subsequent [v2.3.8 fix](https://github.com/nab138/iloader/releases/tag/v2.3.8) switched server families and [fetched the matching client information from the server](https://github.com/nab138/isideload/commit/d424b1786664f1b9b6b98dd70d5826b161c12f45). [Error -45061 recovery](https://github.com/nab138/isideload/commit/8ca39b6203263e539408986e546c42e7c1cc3699) also resets the provisioning identity. [iLoader v2.4.0's server selection](https://github.com/nab138/iloader/commit/902597564315442f00ab299dcc758ee0e13b8fa8) favors Jkcoxson's Mac server and lists the other two Mac servers above.
 
-Impactor already used Jkcoxson's Mac server as its remote fallback before this change. The added behavior is the explicit remote selection, unmodified matching identity, consistent session configuration, and separate caches.
+The compatibility profiles follow [iLoader's updated Mac client information](https://github.com/nab138/iloader/commit/f4a605dd4627d53bd9e226a00210604dd91f91cd) when a provider returns an incompatible Mac profile.
 
 These are third-party services providing authentication data; your choice determines which service handles anisette provisioning. Impactor continues to send account credentials and verification codes directly to Apple. Availability and Apple's acceptance can change, and this mode cannot guarantee a fix for every account. You may need to sign in again. Trusted-device verification remains available; SMS verification can still fail because of upstream Apple/server restrictions. This does not change signing limits, entitlements, device pairing, or installation protocols.
 

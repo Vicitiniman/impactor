@@ -4,7 +4,9 @@ use std::net::TcpListener;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-const IDENTITY: &str = r#"{"client_info":"<Mac15,7> <macOS;27.0;26A> <AuthKit/1>","user_agent":"akd/1.0 CFNetwork/3860.1.1 Darwin/26.0.0"}"#;
+const IDENTITY: &str = r#"{"client_info":"<Mac15,7> <Mac OS X;27.0;26A> <AuthKit/1>","user_agent":"akd/1.0 CFNetwork/3860.1.1 Darwin/26.0.0"}"#;
+const MACOS_IDENTITY: &str = r#"{"client_info":"<Mac15,7> <macOS;27.0;26A> <AuthKit/1>","user_agent":"akd/1.0 CFNetwork/3860.1.1 Darwin/26.0.0"}"#;
+const LEGACY_MAC_IDENTITY: &str = r#"{"client_info":"<Mac15,7> <Mac OS X;10.12.6;16G29> <AuthKit/1>","user_agent":"akd/1.0 CFNetwork/3860.1.1 Darwin/26.0.0"}"#;
 const HEADERS: &str = r#"{"result":"Headers","X-Apple-I-MD-M":"MachineCaseSensitive","X-Apple-I-MD":"OtpCaseSensitive","X-Apple-I-MD-RINFO":"17106176"}"#;
 
 // Keep loopback fixtures sequential, including when the suite runs on Windows.
@@ -88,13 +90,12 @@ fn compatibility_apple_provisioning_uses_xcode_headers() {
         client_info: serde_json::from_str(IDENTITY).unwrap(),
         url: "http://localhost".into(),
         serial: crate::DEFAULT_MACOS_SERIAL.into(),
-        use_server_identity: false,
+        include_user_agent: false,
     };
     let request = client
         .build_apple_request(
             &provisioned_state(),
             Client::new().post("https://example.test/provision"),
-            &client.client_info.client_info,
         )
         .build()
         .unwrap();
@@ -104,6 +105,55 @@ fn compatibility_apple_provisioning_uses_xcode_headers() {
     assert_eq!(headers["X-Apple-I-SRL-NO"], "C02000000000");
     for (name, value) in crate::XCODE_HEADERS {
         assert_eq!(headers[name], value);
+    }
+}
+
+#[tokio::test]
+async fn compatibility_incompatible_macs_use_one_identity_for_provisioning_and_sign_in() {
+    let _lock = HTTP_TEST_LOCK.lock().unwrap();
+    for mode in crate::AnisetteMode::ALL {
+        for identity in [MACOS_IDENTITY, LEGACY_MAC_IDENTITY] {
+            let (url, server) = server(vec![
+                ("/v3/client_info", 200, identity),
+                ("/v3/get_headers", 200, HEADERS),
+            ]);
+            let client = AnisetteClient::new_with_server_identity(url, mode.uses_server_identity())
+                .await
+                .unwrap();
+            let state = provisioned_state();
+            let request = client
+                .build_apple_request(&state, Client::new().post("https://example.test/provision"))
+                .build()
+                .unwrap();
+            let headers = client
+                .get_headers(&state)
+                .await
+                .unwrap()
+                .get_headers("0".into());
+            assert_eq!(headers["X-Mme-Client-Info"], CURRENT_MAC_CLIENT_INFO);
+            assert_eq!(headers["User-Agent"], CURRENT_MAC_USER_AGENT);
+            assert_eq!(
+                request.headers()["X-Mme-Client-Info"],
+                CURRENT_MAC_CLIENT_INFO
+            );
+            assert_eq!(request.headers()["User-Agent"], CURRENT_MAC_USER_AGENT);
+            server.join().unwrap();
+        }
+    }
+}
+
+#[test]
+fn compatibility_mac_fallback_preserves_supported_profiles() {
+    for identity in [
+        "<Mac15,7> <Mac OS X;11.0;20A> <AuthKit/1>",
+        "<Mac15,7> <Mac OS X;27.0;26A> <AuthKit/1>",
+        "<PC> <Windows;10.0;19045> <AuthKit/1>",
+    ] {
+        let info = AnisetteClientInfo {
+            client_info: identity.into(),
+            user_agent: "TestAgent".into(),
+        };
+        assert!(!info.needs_mac_fallback(), "{identity}");
     }
 }
 
@@ -122,7 +172,7 @@ async fn compatibility_remote_uses_server_identity_and_cached_state() {
     let headers = provider.get_authentication_headers().await.unwrap();
     assert_eq!(
         headers["X-Mme-Client-Info"],
-        "<Mac15,7> <macOS;27.0;26A> <AuthKit/1>"
+        "<Mac15,7> <Mac OS X;27.0;26A> <AuthKit/1>"
     );
     assert_eq!(
         headers["User-Agent"],
