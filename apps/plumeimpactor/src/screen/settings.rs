@@ -149,6 +149,7 @@ impl SettingsScreen {
             .selected_account()
             .and_then(|acc| accounts.iter().position(|(e, _)| *e == acc.email()));
 
+        let needs_sign_in = store.selected_account_needing_login().is_some();
         let mut content = column![].spacing(appearance::THEME_PADDING);
 
         if !accounts.is_empty() {
@@ -177,7 +178,7 @@ impl SettingsScreen {
 
                     let mut account_row = row![account_button].spacing(appearance::THEME_PADDING);
 
-                    if Some(index) == selected_index {
+                    if Some(index) == selected_index && !needs_sign_in {
                         let team_id = account.team_id();
                         let is_loading = self.loading_teams.as_ref() == Some(email);
                         let teams = self.teams.get(*email).cloned().unwrap_or_default();
@@ -246,7 +247,10 @@ impl SettingsScreen {
         if let Some(error) = &self.settings_error {
             content = content.push(text(error).size(12));
         }
-        content = content.push(self.view_account_buttons(selected_index));
+        if needs_sign_in {
+            content = content.push(text(t!("login_identity_renewed")).size(14));
+        }
+        content = content.push(self.view_account_buttons(selected_index, needs_sign_in));
         content = content.push(
             button(appearance::icon_text(
                 appearance::MINUS,
@@ -300,11 +304,19 @@ impl SettingsScreen {
             .into()
     }
 
-    fn view_account_buttons(&self, selected_index: Option<usize>) -> Element<'_, Message> {
+    fn view_account_buttons(
+        &self,
+        selected_index: Option<usize>,
+        needs_sign_in: bool,
+    ) -> Element<'_, Message> {
         let mut buttons = row![
             button(appearance::icon_text(
                 appearance::PLUS,
-                t!("settings_add_account"),
+                if needs_sign_in {
+                    t!("login_sign_in_again")
+                } else {
+                    t!("settings_add_account")
+                },
                 None
             ))
             .on_press(Message::ShowLogin)
@@ -329,7 +341,7 @@ impl SettingsScreen {
                         t!("settings_export_p12"),
                         None,
                     ))
-                    .on_press(Message::ExportP12)
+                    .on_press_maybe((!needs_sign_in).then_some(Message::ExportP12))
                     .style(appearance::s_button),
                 );
         }

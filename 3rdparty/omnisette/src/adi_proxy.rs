@@ -178,7 +178,11 @@ impl dyn ADIProxy {
             HeaderValue::from_str(self.get_serial_number().as_str())?,
         );
 
-        debug!("Headers sent: {headers:?}");
+        headers.insert("Accept", HeaderValue::from_static("text/x-xml-plist"));
+        headers.insert("Connection", HeaderValue::from_static("close"));
+        for (name, value) in crate::XCODE_HEADERS {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
 
         let http_client = ClientBuilder::new()
             .http1_title_case_headers()

@@ -66,6 +66,19 @@ pub struct StoreServicesCoreADIProxy<'lt> {
 }
 
 impl StoreServicesCoreADIProxy<'_> {
+    pub(crate) fn library_file(root: &std::path::Path) -> PathBuf {
+        #[cfg(target_arch = "x86_64")]
+        const ARCH: &str = "x86_64";
+        #[cfg(target_arch = "x86")]
+        const ARCH: &str = "x86";
+        #[cfg(target_arch = "arm")]
+        const ARCH: &str = "armeabi-v7a";
+        #[cfg(target_arch = "aarch64")]
+        const ARCH: &str = "arm64-v8a";
+
+        root.join("lib").join(ARCH).join("libstoreservicescore.so")
+    }
+
     pub fn new<'lt>(
         library_path: &PathBuf,
     ) -> Result<StoreServicesCoreADIProxy<'lt>, AnisetteError> {
@@ -87,19 +100,9 @@ impl StoreServicesCoreADIProxy<'_> {
 
             let library_path = library_path.canonicalize()?;
 
-            #[cfg(target_arch = "x86_64")]
-            const ARCH: &str = "x86_64";
-            #[cfg(target_arch = "x86")]
-            const ARCH: &str = "x86";
-            #[cfg(target_arch = "arm")]
-            const ARCH: &str = "armeabi-v7a";
-            #[cfg(target_arch = "aarch64")]
-            const ARCH: &str = "arm64-v8a";
-
-            let native_library_path = library_path.join("lib").join(ARCH);
-
-            let path = native_library_path.join("libstoreservicescore.so");
-            let path = path.to_str().ok_or(AnisetteError::Misc)?;
+            let library_file = Self::library_file(&library_path);
+            let native_library_path = library_file.parent().ok_or(AnisetteError::Misc)?;
+            let path = library_file.to_str().ok_or(AnisetteError::Misc)?;
             let store_services_core = AndroidLibrary::load(path)?;
 
             let adi_load_library_with_path: sysv64_type!(fn(path: *const u8) -> i32) =
@@ -325,7 +328,7 @@ impl ADIProxy for StoreServicesCoreADIProxy<'_> {
     }
 
     fn get_serial_number(&self) -> String {
-        "0".to_string()
+        crate::DEFAULT_MACOS_SERIAL.to_string()
     }
 }
 

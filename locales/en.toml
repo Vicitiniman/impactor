@@ -74,6 +74,8 @@ progress_finished = "Finished!"
 progress_failed = "Installation Failed"
 
 login_only_set_to_fruit = "Your Apple ID is used to sign and install apps. Credentials sent only to Apple."
+login_sign_in_again = "Sign in again"
+login_identity_renewed = "Impactor updated how it signs in to Apple. Sign in again to resume signing and refreshing apps."
 login_email = "Email:"
 login_password = "Password:"
 login_loading = "Logging in..."

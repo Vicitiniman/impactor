@@ -20,6 +20,53 @@ fn compatibility_old_settings_default_to_standard() {
 }
 
 #[test]
+fn compatibility_legacy_accounts_renew_independently_in_the_selected_cache() {
+    let dir = directory();
+    let path = Some(dir.join("accounts.json"));
+    let mut store = AccountStore::load_sync(&path).unwrap();
+    for email in ["a@example.test", "b@example.test"] {
+        let old = serde_json::from_value(serde_json::json!({
+            "email": email, "first_name": "Test", "adsid": "id", "xcode_gs_token": "old",
+            "team_id": "team"
+        }))
+        .unwrap();
+        store.accounts_add_sync(old).unwrap();
+    }
+    let remote = store
+        .anisette_configuration(dir.clone())
+        .set_mode(AnisetteMode::Iloader);
+    std::fs::create_dir_all(remote.remote_configuration_path()).unwrap();
+    std::fs::write(
+        remote.remote_configuration_path().join("state.plist"),
+        b"old",
+    )
+    .unwrap();
+    assert!(store.selected_account_needing_login().is_none());
+    store.set_anisette_mode_sync(AnisetteMode::Iloader).unwrap();
+    assert_eq!(
+        store.selected_account_needing_login().unwrap().email(),
+        "b@example.test"
+    );
+    store
+        .accounts_add_sync(GsaAccount::new(
+            "b@example.test".into(),
+            "Test".into(),
+            "id".into(),
+            "new".into(),
+            "default-team".into(),
+        ))
+        .unwrap();
+    let restored = AccountStore::load_sync(&path).unwrap();
+    assert!(restored.selected_account_needing_login().is_none());
+    assert_eq!(restored.selected_account().unwrap().team_id(), "team");
+    let other = restored.get_account("a@example.test").unwrap();
+    assert!(other.needs_sign_in(&remote));
+    assert_eq!(other.team_id(), "team");
+    assert_eq!(restored.anisette_mode(), AnisetteMode::Iloader);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn compatibility_mode_persists_across_reload_and_account_changes() {
     let directory = directory();
     let path = Some(directory.join("accounts.json"));

@@ -39,6 +39,8 @@ pub enum Error {
     DeveloperSessionRequestFailed,
     #[error("Authentication SRP error {0}: {1}")]
     AuthSrpWithMessage(i64, String),
+    #[error("Impactor renewed its Apple sign-in identity. Sign in again as {0}.")]
+    SessionReplaced(String),
     #[error("Authentication extra step required: {0}")]
     ExtraStep(String),
     #[error("Bad 2FA code")]

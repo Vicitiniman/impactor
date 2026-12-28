@@ -16,18 +16,18 @@ pub async fn parse_response(
 ) -> Result<plist::Dictionary, Error> {
     let res = res?;
     let status = res.status();
-    
+
     if !status.is_success() {
         return Err(Error::GeneralHttpError {
             url: res.url().to_string(),
             status: status.as_u16(),
             // body: res.text().await?,
-        })
+        });
     }
-    
+
     let text = res.text().await?;
-    let res: plist::Dictionary = plist::from_bytes(text.as_bytes())?;
-    let res: plist::Value = res.get("Response").unwrap().to_owned();
+    let mut res: plist::Dictionary = plist::from_bytes(text.as_bytes())?;
+    let res = res.remove("Response").ok_or(Error::Parse)?;
     match res {
         plist::Value::Dictionary(dict) => Ok(dict),
         _ => Err(crate::Error::Parse),
@@ -40,14 +40,37 @@ pub fn check_error(res: &plist::Dictionary) -> Result<(), Error> {
         _ => &res,
     };
 
-    if res.get("ec").unwrap().as_signed_integer().unwrap() != 0 {
+    let code = res
+        .get("ec")
+        .and_then(plist::Value::as_signed_integer)
+        .ok_or(Error::Parse)?;
+    if code != 0 {
         return Err(Error::AuthSrpWithMessage(
-            res.get("ec").unwrap().as_signed_integer().unwrap().into(),
-            res.get("em").unwrap().as_string().unwrap().to_owned(),
+            code,
+            res.get("em")
+                .and_then(plist::Value::as_string)
+                .unwrap_or("Authentication failed")
+                .to_owned(),
         ));
     }
 
     Ok(())
+}
+
+#[test]
+fn compatibility_init_rejection_is_reported_before_challenge_fields_are_required() {
+    use plist::{Dictionary, Value};
+
+    let mut response = Dictionary::new();
+    let mut status = Dictionary::new();
+    status.insert("ec".into(), (-20970).into());
+    status.insert("em".into(), "Sign-in rejected".into());
+    response.insert("Status".into(), Value::Dictionary(status));
+    assert!(matches!(
+        check_error(&response),
+        Err(Error::AuthSrpWithMessage(-20970, message)) if message == "Sign-in rejected"
+    ));
+    assert!(matches!(check_error(&Dictionary::new()), Err(Error::Parse)));
 }
 
 pub fn decrypt_cbc(usr: &ClientVerifier<Sha256>, data: &[u8]) -> Vec<u8> {

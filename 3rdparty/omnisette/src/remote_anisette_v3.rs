@@ -4,7 +4,12 @@
 #[path = "remote_compatibility_tests.rs"]
 mod compatibility_tests;
 
-use std::{collections::HashMap, fs, io::Cursor, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+};
 
 use crate::adi_proxy::LOOKUP_CLIENT_INFO;
 use async_trait::async_trait;
@@ -62,7 +67,8 @@ where
 {
     let s: Data = Deserialize::deserialize(d)?;
     let s: Vec<u8> = s.into();
-    Ok(s.try_into().unwrap())
+    s.try_into()
+        .map_err(|_| serde::de::Error::custom("Invalid Anisette identity length"))
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -86,8 +92,13 @@ struct AnisetteClientInfo {
     user_agent: String,
 }
 
+// Version 1 provisions the identity with the Xcode headers also used during login.
+pub const STATE_VERSION: u32 = 1;
+
 #[derive(Serialize, Deserialize)]
 pub struct AnisetteState {
+    #[serde(default)]
+    version: u32,
     #[serde(
         serialize_with = "bin_serialize",
         deserialize_with = "bin_deserialize_16"
@@ -103,6 +114,7 @@ pub struct AnisetteState {
 impl Default for AnisetteState {
     fn default() -> Self {
         AnisetteState {
+            version: STATE_VERSION,
             keychain_identifier: rand::random::<[u8; 16]>(),
             adi_pb: None,
         }
@@ -112,6 +124,14 @@ impl Default for AnisetteState {
 impl AnisetteState {
     pub fn new() -> AnisetteState {
         AnisetteState::default()
+    }
+
+    fn load(path: &Path) -> Self {
+        // Keep the previous file until provisioning its replacement succeeds.
+        match plist::from_file::<_, Self>(path) {
+            Ok(state) if state.version >= STATE_VERSION => state,
+            _ => Self::new(),
+        }
     }
 
     pub fn is_provisioned(&self) -> bool {
@@ -138,6 +158,7 @@ impl AnisetteState {
 }
 pub struct AnisetteClient {
     client_info: AnisetteClientInfo,
+    serial: String,
     url: String,
     use_server_identity: bool,
 }
@@ -232,6 +253,7 @@ impl AnisetteClient {
         }
         Ok(AnisetteClient {
             client_info,
+            serial: crate::DEFAULT_MACOS_SERIAL.to_owned(),
             url,
             use_server_identity,
         })
@@ -245,15 +267,22 @@ impl AnisetteClient {
     ) -> RequestBuilder {
         let dt: DateTime<Utc> = Utc::now().round_subsecs(0);
 
-        builder
+        let mut builder = builder
             .header("X-Mme-Client-Info", client_info)
             .header("User-Agent", &self.client_info.user_agent)
             .header("Content-Type", "text/x-xml-plist")
+            .header("Accept", "text/x-xml-plist")
+            .header("Connection", "close")
+            .header("X-Apple-I-SRL-NO", &self.serial)
             .header("X-Apple-I-MD-LU", encode_hex(&state.md_lu()))
             .header("X-Mme-Device-Id", state.device_id())
             .header("X-Apple-I-Client-Time", dt.format("%+").to_string())
             .header("X-Apple-I-TimeZone", "UTC")
-            .header("X-Apple-Locale", "en_US")
+            .header("X-Apple-Locale", "en_US");
+        for (name, value) in crate::XCODE_HEADERS {
+            builder = builder.header(name, value);
+        }
+        builder
     }
 
     pub async fn get_headers(&self, state: &AnisetteState) -> Result<AnisetteData, AnisetteError> {
@@ -502,6 +531,9 @@ impl AnisetteClient {
             }
         }
 
+        if !state.is_provisioned() {
+            return Err(AnisetteError::AnisetteNotProvisioned);
+        }
         Ok(())
     }
 }
@@ -544,28 +576,22 @@ impl AnisetteHeadersProvider for RemoteAnisetteProviderV3 {
         _skip_provisioning: bool,
     ) -> Result<HashMap<String, String>, AnisetteError> {
         if self.client.is_none() {
-            self.client = Some(
-                AnisetteClient::new_with_server_identity(
-                    self.client_url.clone(),
-                    self.use_server_identity,
-                )
-                .await?,
-            );
+            let mut client = AnisetteClient::new_with_server_identity(
+                self.client_url.clone(),
+                self.use_server_identity,
+            )
+            .await?;
+            client.serial = self.serial.clone();
+            self.client = Some(client);
         }
         let client = self.client.as_ref().unwrap();
 
         fs::create_dir_all(&self.configuration_path)?;
 
         let config_path = self.configuration_path.join("state.plist");
-        if self.state.is_none() {
-            self.state = Some(if let Ok(text) = plist::from_file(&config_path) {
-                text
-            } else {
-                AnisetteState::new()
-            });
-        }
-
-        let state = self.state.as_mut().unwrap();
+        let state = self
+            .state
+            .get_or_insert_with(|| AnisetteState::load(&config_path));
         if !state.is_provisioned() {
             client.provision(state).await?;
             plist::to_file_xml(&config_path, state)?;
@@ -583,7 +609,7 @@ impl AnisetteHeadersProvider for RemoteAnisetteProviderV3 {
                 }
             }
         };
-        Ok(data.get_headers(self.serial.clone()))
+        Ok(data.get_headers(client.serial.clone()))
     }
 }
 

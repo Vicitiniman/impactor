@@ -1,3 +1,4 @@
+use plume_core::{AnisetteConfiguration, Error, developer::DeveloperSession};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -8,6 +9,10 @@ pub struct GsaAccount {
     xcode_gs_token: String,
     #[serde(default)]
     team_id: String,
+    // Older accounts have version 0. Re-signing one account must not restore
+    // sessions tied to the previous identity for the other accounts.
+    #[serde(default)]
+    identity_version: u32,
 }
 
 impl GsaAccount {
@@ -24,6 +29,7 @@ impl GsaAccount {
             adsid,
             xcode_gs_token,
             team_id,
+            identity_version: AnisetteConfiguration::IDENTITY_VERSION,
         }
     }
     pub fn email(&self) -> &String {
@@ -35,8 +41,19 @@ impl GsaAccount {
     pub fn adsid(&self) -> &String {
         &self.adsid
     }
-    pub fn xcode_gs_token(&self) -> &String {
-        &self.xcode_gs_token
+    pub fn needs_sign_in(&self, config: &AnisetteConfiguration) -> bool {
+        self.identity_version < AnisetteConfiguration::IDENTITY_VERSION
+            && config.has_remote_identity()
+    }
+
+    pub async fn developer_session(
+        &self,
+        config: AnisetteConfiguration,
+    ) -> Result<DeveloperSession, Error> {
+        if self.needs_sign_in(&config) {
+            return Err(Error::SessionReplaced(self.email.clone()));
+        }
+        DeveloperSession::new(self.adsid.clone(), self.xcode_gs_token.clone(), config).await
     }
     pub fn team_id(&self) -> &String {
         &self.team_id

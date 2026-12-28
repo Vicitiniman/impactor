@@ -66,6 +66,16 @@ pub const DEFAULT_ANISETTE_URL: &str = "https://ani.f1sh.me/";
 
 pub const DEFAULT_ANISETTE_URL_V3: &str = "https://mac-ani.jkcoxson.com";
 
+pub const DEFAULT_MACOS_SERIAL: &str = "C02000000000";
+
+/// Keep provisioning and the requests that use its identity on the same Xcode version.
+pub const XCODE_HEADERS: [(&str, &str); 4] = [
+    ("X-Apple-Client-App-Name", "Xcode"),
+    ("X-Apple-I-Client-Bundle-Id", "com.apple.dt.Xcode"),
+    ("X-Xcode-Version", "27.0 (27A5218g)"),
+    ("X-Apple-App-Info", "com.apple.gs.xcode.auth"),
+];
+
 #[derive(Clone, Debug)]
 pub struct AnisetteConfiguration {
     anisette_url: String,
@@ -82,12 +92,31 @@ impl Default for AnisetteConfiguration {
 }
 
 impl AnisetteConfiguration {
+    #[cfg(feature = "remote-anisette-v3")]
+    pub const IDENTITY_VERSION: u32 = remote_anisette_v3::STATE_VERSION;
+
+    #[cfg(feature = "remote-anisette-v3")]
+    pub fn has_remote_identity(&self) -> bool {
+        // Standard prefers local provisioning when the native libraries are installed.
+        if !self.mode.uses_server_identity()
+            && store_services_core::StoreServicesCoreADIProxy::library_file(
+                &self.configuration_path,
+            )
+            .is_file()
+        {
+            return false;
+        }
+        self.remote_configuration_path()
+            .join("state.plist")
+            .is_file()
+    }
+
     pub fn new() -> AnisetteConfiguration {
         AnisetteConfiguration {
             anisette_url: DEFAULT_ANISETTE_URL.to_string(),
             anisette_url_v3: DEFAULT_ANISETTE_URL_V3.to_string(),
             configuration_path: PathBuf::new(),
-            macos_serial: "0".to_string(),
+            macos_serial: DEFAULT_MACOS_SERIAL.to_string(),
             mode: AnisetteMode::Standard,
         }
     }
